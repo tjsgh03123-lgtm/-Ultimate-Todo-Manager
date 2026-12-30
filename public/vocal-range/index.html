@@ -134,7 +134,7 @@ ul.log li{display:flex;gap:8px;align-items:baseline}ul.log .t{font:500 12px var(
   <h2>측정 결과</h2>
   <div class="ex" id="ex" hidden>아래는 예시 결과입니다. 측정을 시작하면 지워집니다.</div>
   <div class="tiles">
-    <div class="tile wide key"><div class="k">노래 가능한 음역 (흔들림·삑사리 없이 1초 이상 유지)</div><div class="v" id="tStable">–</div><div class="s" id="tStableS"></div></div>
+    <div class="tile wide key"><div class="k">노래 가능한 음역 (흔들림·삑사리 없이 0.7초 이상 유지)</div><div class="v" id="tStable">–</div><div class="s" id="tStableS"></div></div>
     <div class="tile wide"><div class="k">낼 수 있는 전체 음역 (0.4초 이상 유지)</div><div class="v" id="tFull">–</div><div class="s" id="tFullS"></div></div>
     <div class="tile"><div class="k">진성 추정 범위</div><div class="v" id="tChest">–</div></div>
     <div class="tile"><div class="k">가성 추정 범위</div><div class="v" id="tFals">–</div></div>
@@ -247,12 +247,17 @@ summary{font-weight:600;cursor:pointer}details p,details li{font-size:14px}detai
       // 배음 구조: D = 기본음이 전체 배음 에너지에서 차지하는 비율(dB), B = 2~5kHz 대 0~2kHz 에너지(dB)
       for (let i = 0; i < N; i++) { re[i] = buf[i] * win[i]; im[i] = 0; }
       fft();
-      const bin = sr / N, top = Math.min(5000, sr / 2 - 300), f0 = out.f0;
+      const bin = sr / N, top = Math.min(5000, sr / 2 - 300);
       const P = k => re[k] * re[k] + im[k] * im[k];
-      const w = Math.max(1, Math.min(2, Math.floor(f0 / bin / 2 - 0.01)));
+      // 옥타브 오인식 보정: 반 배수 자리에 에너지가 있으면 실제 음은 한 옥타브 아래, 홀수 배음이 비어 있으면 한 옥타브 위
+      const E0 = f => { const k = Math.round(f / bin); return k > 0 && k < N / 2 ? P(k) : 0; };
+      const g0 = out.f0, har = E0(g0) + E0(2 * g0) + E0(3 * g0), sub = E0(0.5 * g0) + E0(1.5 * g0) + E0(2.5 * g0);
+      if (g0 / 2 >= 62 && sub > 0.2 * har) out.f0 = g0 / 2;
+      else if (g0 * 2 <= 1100 && E0(g0) + E0(3 * g0) + E0(5 * g0) < 0.04 * (E0(2 * g0) + E0(4 * g0) + E0(6 * g0))) out.f0 = g0 * 2;
+      const w = Math.max(1, Math.min(2, Math.floor(out.f0 / bin / 2 - 0.01)));
       let E1 = 0, Eall = 0;
-      for (let h = 1; h * f0 <= top; h++) {
-        const cc = Math.round(h * f0 / bin); let e = 0;
+      for (let h = 1; h * out.f0 <= top; h++) {
+        const cc = Math.round(h * out.f0 / bin); let e = 0;
         for (let k = cc - w; k <= cc + w; k++) if (k > 0 && k < N / 2) e += P(k);
         if (h === 1) E1 = e; Eall += e;
       }
@@ -270,22 +275,22 @@ summary{font-weight:600;cursor:pointer}details p,details li{font-size:14px}detai
 
   // S = {notes:{midi:{c,f,held,pass,cl,wb,cr}}, cracks:[], cal:{c:[D,B],f:[D,B]}|null}
   function makeTracker(S) {
-    let lastT = null, floor = Infinity, raw = [], tl = [], gap = 0, rough = 0, run = 0, regE = 0, lastCrack = -9, lastRms = 0;
+    let pend = null, lastT = null, floor = Infinity, raw = [], tl = [], gap = 0, rough = 0, run = 0, regE = 0, lastCrack = -9, lastRms = 0;
     const hist = [];
     const note = n => S.notes[n] || (S.notes[n] = { c: 0, f: 0, held: 0, pass: 0, cl: 0, wb: 0, cr: 0 });
     function score(fr, m) {
-      const cal = S.cal || {}, C = cal.c || DEF.c, F = cal.f || DEF.f, sc = 5;
-      const dc = ((fr.D - C[0]) / sc) ** 2 + ((fr.B - C[1]) / sc) ** 2;
-      const df = ((fr.D - F[0]) / sc) ** 2 + ((fr.B - F[1]) / sc) ** 2;
-      let s = dc - df;
-      if (!(cal.c && cal.f) && m < 45) s = Math.min(s, -1);
+      const cal = S.cal || {}, C = cal.c || DEF.c, F = cal.f || DEF.f, sd = 5, sb = 10;
+      const dc = ((fr.D - C[0]) / sd) ** 2 + ((fr.B - C[1]) / sb) ** 2;
+      const df = ((fr.D - F[0]) / sd) ** 2 + ((fr.B - F[1]) / sb) ** 2;
+      let s = dc - df - Math.max(0, 55 - m) * 0.6;
+      if (m < 50) s = -4;
       return Math.max(-4, Math.min(4, s));
     }
     function crack(t, n, to, type) {
       S.cracks.push({ t: +t.toFixed(2), n, to, type }); if (S.cracks.length > 200) S.cracks.shift();
       note(n).cr++; lastCrack = t; return 1;
     }
-    function resetRun() { raw = []; tl = []; run = 0; rough = 0; }
+    function resetRun() { raw = []; tl = []; run = 0; rough = 0; pend = null; }
     function push(t, fr) {
       let dt = lastT == null ? 0 : t - lastT;
       if (dt < 0 || dt > 0.25) { resetRun(); gap = 1; dt = 0; }
@@ -305,12 +310,16 @@ summary{font-weight:600;cursor:pointer}details p,details li{font-size:14px}detai
         rough = 0; gap = 0; run += dt;
         tl.push({ t, m }); while (tl.length && tl[0].t < t - 0.32) tl.shift();
         // 이어 부르던 중 60~110ms 사이에 5반음 이상 튐 = 뒤집힘
-        if (!P.k && t - lastCrack > 0.4 && run >= 0.2 && fr.rms > gate * 1.5) {
+        if (pend) {
+          if (Math.abs(m - pend.to) > 2) pend = null;
+          else if (t - pend.t >= 0.06) { P.k = crack(t, pend.n, Math.round(pend.to), pend.type); pend = null; }
+        }
+        if (!P.k && !pend && t - lastCrack > 0.4 && run >= 0.2 && fr.rms > gate * 1.5) {
           const pre = tl.filter(p => p.t <= t - 0.05);
           if (pre.length >= 3) {
             const ms = pre.map(p => p.m), ref = median(ms);
             if (Math.max(...ms) - Math.min(...ms) <= 2.5 && Math.abs(m - ref) >= 5 && Math.abs(raw[raw.length - 1] - ref) >= 4)
-              P.k = crack(t, Math.round(ref), Math.round(m), m > ref ? 'up' : 'down');
+              pend = { t, n: Math.round(ref), to: m, type: m > ref ? 'up' : 'down' };
           }
         }
         const rec = tl.filter(p => p.t >= t - 0.25), o = note(Math.round(m));
@@ -336,7 +345,7 @@ summary{font-weight:600;cursor:pointer}details p,details li{font-size:14px}detai
     for (const k in S.notes) {
       const o = S.notes[k], n = +k, h = o.held;
       let st = null;
-      if (h >= 1 && o.cl / h >= 0.82 && o.wb / h <= 35 && !o.cr) st = 'stable';
+      if (h >= 0.7 && o.cl / h >= 0.82 && o.wb / h <= 35 && !o.cr) st = 'stable';
       else if (h >= 0.4) st = 'shaky';
       else if (h + o.pass >= 0.15 || o.cr) st = 'pass';
       if (st) rows.push({ n, st, c: o.c, f: o.f, held: h, cr: o.cr, wb: h ? o.wb / h : 0, cl: h ? o.cl / h : 0 });
@@ -344,7 +353,7 @@ summary{font-weight:600;cursor:pointer}details p,details li{font-size:14px}detai
     rows.sort((a, b) => a.n - b.n);
     const rng = a => a.length ? [a[0].n, a[a.length - 1].n] : null;
     const full = rng(rows.filter(r => r.st !== 'pass'));
-    const chest = rng(rows.filter(r => r.c >= 0.4)), fals = rng(rows.filter(r => r.f >= 0.4));
+    const chest = rng(rows.filter(r => r.c >= 0.4 && r.c >= 0.3 * r.held)), fals = rng(rows.filter(r => r.f >= 0.5 && r.f > r.c));
     let best = null, cur = null;
     for (const r of rows.filter(r => r.st === 'stable')) {
       if (cur && r.n - cur[1] <= 2) cur[1] = r.n; else cur = [r.n, r.n];
@@ -395,7 +404,7 @@ function render() {
   dirty = false;
   const sm = VR.summarize(S);
   $('ex').hidden = !S.example;
-  $('tStable').textContent = rngText(sm.stable); $('tStableS').textContent = sm.stable ? rngKo(sm.stable) : '아직 1초 이상 안정적으로 유지한 음이 없습니다';
+  $('tStable').textContent = rngText(sm.stable); $('tStableS').textContent = sm.stable ? rngKo(sm.stable) : '아직 0.7초 이상 안정적으로 유지한 음이 없습니다';
   $('tFull').textContent = rngText(sm.full); $('tFullS').textContent = rngKo(sm.full);
   $('tChest').textContent = rngText(sm.chest); $('tFals').textContent = rngText(sm.fals);
   $('tCrack').textContent = sm.cracks + '회';
@@ -516,7 +525,7 @@ function stopMic() {
 
 /* ---------- 가이드 측정: 편한 음 → 위로 → 아래로 ---------- */
 let G = null, toneOn = true;
-const HOLD = 0.8, WAIT = 6000;
+const HOLD = 1.0, WAIT = 6000;
 function tone(midi, dur) {
   // 사람 목소리 "아~"에 가깝게: 성대음(톱니파)에 '아' 모음의 공명 3개를 입히고 약한 비브라토를 준다
   try {
