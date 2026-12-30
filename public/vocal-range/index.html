@@ -515,13 +515,14 @@ function tone(midi, dur) {
   try {
     const c = live.ctx, t = c.currentTime, g = c.createGain(), f = c.createBiquadFilter(), hz = 440 * Math.pow(2, (midi - 69) / 12);
     const up = Math.max(0.25, Math.min(0.6, (64 - midi) / 30 + 0.25));
-    f.type = 'lowpass'; f.frequency.value = 5000;
-    for (const [mul, type, lv] of [[1, 'sawtooth', 0.9 - up], [2, 'triangle', up]]) {
+    f.type = 'lowpass'; f.frequency.value = 6000;
+    for (const [mul, type, lv] of [[1, 'square', 1 - up], [2, 'square', up]]) {
       const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.value = hz * mul; og.gain.value = lv;
       o.connect(og); og.connect(f); o.start(t); o.stop(t + dur + 0.02);
     }
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 0.03); g.gain.setValueAtTime(1, t + dur - 0.1); g.gain.linearRampToValueAtTime(0, t + dur);
-    f.connect(g); g.connect(c.destination);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(2.2, t + 0.03); g.gain.setValueAtTime(2.2, t + dur - 0.1); g.gain.linearRampToValueAtTime(0, t + dur);
+    const lim = c.createDynamicsCompressor(); lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.05;
+    f.connect(g); g.connect(lim); lim.connect(c.destination);
   } catch (e) {}
 }
 function gUI() {
@@ -543,8 +544,8 @@ function gCue(target, retry) {
   if (target > 88 || target < 36) { gEnd(); return; }
   if (!retry) G.tries = 0;
   G.target = target; G.acc = 0;
-  const now = performance.now(), lead = toneOn ? 1500 : 0;
-  if (toneOn) { tone(target, 1.2); live.muteUntil = now + lead; }
+  const now = performance.now(), lead = toneOn ? 3300 : 0;
+  if (toneOn) { tone(target, 3); live.muteUntil = now + lead; }
   G.deadline = now + lead + WAIT; gUI();
 }
 function gEnd() {
