@@ -57,7 +57,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
       <li>다시 중간에서 반음씩 <b>아래로</b>. 두 번 연속 못 내면 거기가 한계로 기록됩니다.</li>
     </ol>
     <div class="row"><button class="primary" id="gStart">가이드 측정 시작</button><button id="gTone" aria-pressed="true">가이드음 켜짐</button></div>
-    <p class="mute" style="margin-top:8px">가이드음이 마이크에 섞이지 않도록 소리가 나는 동안은 듣지 않습니다. 이어폰을 쓰면 더 정확합니다.</p>
+    <p class="mute" style="margin-top:8px">가이드음이 마이크에 섞이지 않도록 소리가 나는 동안은 듣지 않습니다. 이어폰을 쓰면 더 정확합니다. 소리가 작으면 가이드음이 나는 동안 폰 볼륨 버튼을 올리세요. 마이크가 켜진 동안은 통화 음량이 적용될 수 있습니다.</p>
   </div>
   <div id="gRun" hidden>
     <div class="gstep" id="gStep"></div>
@@ -511,11 +511,17 @@ function stopMic() {
 let G = null, toneOn = true;
 const HOLD = 0.8, WAIT = 6000;
 function tone(midi, dur) {
+  // 폰 스피커는 낮은 음을 못 내므로 한 옥타브 위 소리를 섞고, 낮을수록 그 비중을 키운다
   try {
-    const c = live.ctx, o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(), t = c.currentTime;
-    o.type = 'sawtooth'; o.frequency.value = 440 * Math.pow(2, (midi - 69) / 12); f.type = 'lowpass'; f.frequency.value = 1800;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.3, t + 0.03); g.gain.setValueAtTime(0.3, t + dur - 0.08); g.gain.linearRampToValueAtTime(0, t + dur);
-    o.connect(f); f.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
+    const c = live.ctx, t = c.currentTime, g = c.createGain(), f = c.createBiquadFilter(), hz = 440 * Math.pow(2, (midi - 69) / 12);
+    const up = Math.max(0.25, Math.min(0.6, (64 - midi) / 30 + 0.25));
+    f.type = 'lowpass'; f.frequency.value = 5000;
+    for (const [mul, type, lv] of [[1, 'sawtooth', 0.9 - up], [2, 'triangle', up]]) {
+      const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.value = hz * mul; og.gain.value = lv;
+      o.connect(og); og.connect(f); o.start(t); o.stop(t + dur + 0.02);
+    }
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 0.03); g.gain.setValueAtTime(1, t + dur - 0.1); g.gain.linearRampToValueAtTime(0, t + dur);
+    f.connect(g); g.connect(c.destination);
   } catch (e) {}
 }
 function gUI() {
@@ -537,8 +543,8 @@ function gCue(target, retry) {
   if (target > 88 || target < 36) { gEnd(); return; }
   if (!retry) G.tries = 0;
   G.target = target; G.acc = 0;
-  const now = performance.now(), lead = toneOn ? 950 : 0;
-  if (toneOn) { tone(target, 0.7); live.muteUntil = now + lead; }
+  const now = performance.now(), lead = toneOn ? 1500 : 0;
+  if (toneOn) { tone(target, 1.2); live.muteUntil = now + lead; }
   G.deadline = now + lead + WAIT; gUI();
 }
 function gEnd() {
