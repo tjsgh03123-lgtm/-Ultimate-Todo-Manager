@@ -45,6 +45,12 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .gtarget{font:600 44px/1.1 var(--mono);margin-top:4px}
 .ghint{font-size:15px;margin-top:4px;min-height:1.6em}
 .gbar{height:8px;border-radius:4px;background:var(--line);margin-top:10px;overflow:hidden}.gbar i{display:block;height:100%;width:0;background:var(--ok)}
+.gv{position:relative;height:180px;margin-top:10px;border-radius:10px;background:var(--bg);overflow:hidden}.gv[hidden]{display:none}
+.gzone{position:absolute;left:0;right:0;top:45.4%;height:9.2%;background:var(--ok);opacity:.28}
+.gline{position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;background:var(--ok)}
+.gball{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:var(--warn);opacity:.2;transition:top .08s linear}.gball.ok{background:var(--ok)}
+.glab{position:absolute;left:10px;font-size:11px;color:var(--mute)}.glab.t{top:6px}.glab.b{bottom:6px}.glab.m{top:50%;margin-top:-20px;color:var(--ok);font-weight:600}
+.garrow{position:absolute;right:12px;top:10px;font-size:20px;font-weight:700;color:var(--warn)}.garrow.ok{color:var(--ok)}
 #gRun[hidden],#gIdle[hidden]{display:none}
 </style>
 <section class="card" aria-label="가이드 측정">
@@ -62,6 +68,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
   <div id="gRun" hidden>
     <div class="gstep" id="gStep"></div>
     <div class="gtarget" id="gTarget"></div>
+    <div class="gv" id="gv" role="img" aria-label="목표 음 대비 내 음높이"><div class="gzone"></div><div class="gline"></div><span class="glab t">높음 (+6반음)</span><span class="glab m">목표</span><span class="glab b">낮음 (-6반음)</span><div class="gball" id="gBall"></div><div class="garrow" id="gArrow"></div></div>
     <div class="ghint" id="gHint" aria-live="polite"></div>
     <div class="gbar"><i id="gBar"></i></div>
     <div class="row"><button id="gLimit">여기까지가 한계</button><button id="gReplay">다시 듣기</button><button id="gQuit">그만두기</button></div>
@@ -537,7 +544,7 @@ function gUI() {
   if (!run) return;
   $('gStep').textContent = G.phase === 'mid' ? '1/3 · 편한 음 찾기' : G.phase === 'up' ? '2/3 · 중간에서 위로' : '3/3 · 중간에서 아래로';
   $('gTarget').textContent = G.phase === 'mid' ? '아~' : '목표 ' + VR.name(G.target);
-  $('gReplay').hidden = G.phase === 'mid' || !toneOn; $('gLimit').hidden = G.phase === 'mid';
+  $('gReplay').hidden = G.phase === 'mid' || !toneOn; $('gLimit').hidden = G.phase === 'mid'; $('gv').hidden = G.phase === 'mid';
 }
 function gCue(target, retry) {
   if (!G || !live) return;
@@ -554,6 +561,13 @@ function gEnd() {
   if (G.phase === 'down') S.guide = { mid: G.mid, lo: G.lo, hi: G.hi, at: Date.now() };
   stopMic();
 }
+function gauge(d) {
+  const b = $('gBall'), a = $('gArrow');
+  if (d == null) { b.style.opacity = 0.2; a.textContent = ''; return; }
+  const c = Math.max(-6, Math.min(6, d)), ok = Math.abs(d) <= 0.6;
+  b.style.opacity = 1; b.style.top = (50 - c / 6 * 46) + '%'; b.className = 'gball' + (ok ? ' ok' : '');
+  a.className = 'garrow' + (ok ? ' ok' : ''); a.textContent = ok ? '맞아요' : d < 0 ? '▲ 올리세요' : '▼ 내리세요';
+}
 function guideFeed(P, now) {
   if (!G) return;
   const dt = Math.min((now - G.last) / 1000, 0.05); G.last = now;
@@ -565,6 +579,7 @@ function guideFeed(P, now) {
     if (G.acc >= 1.5) { const b = G.buf.slice().sort((a, c) => a - c); G.mid = G.lo = G.hi = Math.round(b[b.length >> 1]); G.phase = 'up'; gCue(G.mid + 1); }
     return;
   }
+  gauge(P.m != null ? P.m - G.target : null);
   if (P.m != null) {
     const d = P.m - G.target;
     if (Math.abs(d) <= 0.6) { G.acc += dt; hint.textContent = '좋아요, 그대로 유지!'; }
