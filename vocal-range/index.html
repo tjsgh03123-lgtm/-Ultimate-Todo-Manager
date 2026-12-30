@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내 음역대 측정기</title>
+<meta name="claude:search" content="마이크나 녹음 파일로 목소리 음높이를 분석해 노래 가능한 음역대를 재는 도구. 지금 내는 음, 진성·가성 추정, 삑사리 감지, 음별 안정도 표를 보여준다. 보컬 레인지 테스트, 음역 측정기, vocal range finder.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* 한 열 측정 도구: 위에서 아래로 실시간 → 결과 → 설명. 진성=주황, 가성=청록, 삑사리=자홍 */
+:root{--bg:#f3f2f8;--panel:#fff;--ink:#1d1a2b;--mute:#69657f;--line:#dbd8e6;--chest:#d15a22;--fals:#13879e;--crack:#c2185b;--accent:#4638c9;--ok:#23804f;--warn:#a86a10;
+--body:'IBM Plex Sans KR',system-ui,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;--mono:'IBM Plex Mono',ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#131120;--panel:#1d1a2d;--ink:#ebe8f7;--mute:#9b96b5;--line:#322e49;--chest:#ff8d55;--fals:#55c6db;--crack:#ff6398;--accent:#a096ff;--ok:#62d093;--warn:#e3b354}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#131120;--panel:#1d1a2d;--ink:#ebe8f7;--mute:#9b96b5;--line:#322e49;--chest:#ff8d55;--fals:#55c6db;--crack:#ff6398;--accent:#a096ff;--ok:#62d093;--warn:#e3b354}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.55 var(--body)}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;margin:0;font-weight:700;text-wrap:balance}
+h2{font-size:16px;margin:0 0 10px;font-weight:700}
+p{margin:0}.mute{color:var(--mute);font-size:13px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+button,.btn{font:600 15px var(--body);border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:11px 14px;cursor:pointer;min-height:44px}
+button:focus-visible,.btn:focus-within,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme="dark"] button.primary{color:#131120}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) button.primary{color:#131120}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>내 음역대 측정기</h1>
+  <p class="mute">"아~" 소리로 낮은 음부터 높은 음까지 내면, 낼 수 있는 음과 안정적으로 노래할 수 있는 음을 나눠서 기록합니다.</p>
+</header>
+
+<style>
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.g3>div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.g3 .k{font-size:12px;color:var(--mute)}.g3 .v{font:600 22px/1.3 var(--mono)}
+.gl{margin:8px 0 0;padding-left:20px;font-size:14px}
+.gstep{font-size:13px;font-weight:700;color:var(--accent)}
+.gtarget{font:600 44px/1.1 var(--mono);margin-top:4px}
+.ghint{font-size:15px;margin-top:4px;min-height:1.6em}
+.gbar{height:8px;border-radius:4px;background:var(--line);margin-top:10px;overflow:hidden}.gbar i{display:block;height:100%;width:0;background:var(--ok)}
+#gRun[hidden],#gIdle[hidden]{display:none}
+</style>
+<section class="card" aria-label="가이드 측정">
+  <h2>가이드 측정</h2>
+  <div id="gIdle">
+    <p class="mute">화면이 시키는 대로 따라 하면 3가지를 잽니다: 편한 음, 최고음, 최저음.</p>
+    <ol class="gl">
+      <li>말하듯 편한 높이로 "아~"를 내면 그 음이 출발점(중간)이 됩니다.</li>
+      <li>중간에서 반음씩 <b>위로</b>. 가이드음을 듣고 따라 내면 다음 음으로 넘어갑니다.</li>
+      <li>다시 중간에서 반음씩 <b>아래로</b>. 두 번 연속 못 내면 거기가 한계로 기록됩니다.</li>
+    </ol>
+    <div class="row"><button class="primary" id="gStart">가이드 측정 시작</button><button id="gTone" aria-pressed="true">가이드음 켜짐</button></div>
+    <p class="mute" style="margin-top:8px">가이드음이 마이크에 섞이지 않도록 소리가 나는 동안은 듣지 않습니다. 이어폰을 쓰면 더 정확합니다.</p>
+  </div>
+  <div id="gRun" hidden>
+    <div class="gstep" id="gStep"></div>
+    <div class="gtarget" id="gTarget"></div>
+    <div class="ghint" id="gHint" aria-live="polite"></div>
+    <div class="gbar"><i id="gBar"></i></div>
+    <div class="row"><button id="gLimit">여기까지가 한계</button><button id="gReplay">다시 듣기</button><button id="gQuit">그만두기</button></div>
+  </div>
+  <div class="msg" id="gMsg" hidden></div>
+  <div class="g3">
+    <div><div class="k">최저음</div><div class="v" id="gLo">–</div></div>
+    <div><div class="k">편한 음</div><div class="v" id="gMid">–</div></div>
+    <div><div class="k">최고음</div><div class="v" id="gHi">–</div></div>
+  </div>
+  <p class="mute" id="gSum" style="margin-top:8px"></p>
+</section>
+
+<style>
+.now{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:end}
+.big{font:600 56px/1 var(--mono);letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.sub{font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:4px 10px;border-radius:99px;font-size:13px;font-weight:600;border:1px solid var(--line);color:var(--mute)}
+.badge.c{color:var(--chest);border-color:var(--chest)}.badge.f{color:var(--fals);border-color:var(--fals)}
+.badge.k{color:#fff;background:var(--crack);border-color:var(--crack)}
+.meter{position:relative;height:8px;border-radius:4px;background:var(--line);margin-top:12px}
+.meter i{position:absolute;top:-3px;width:4px;height:14px;border-radius:2px;background:var(--ink);left:50%;transform:translateX(-50%)}
+.meter::after{content:"";position:absolute;left:50%;top:-2px;width:1px;height:12px;background:var(--mute)}
+.lvl{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.lvl i{display:block;height:100%;width:0;background:var(--ok)}
+canvas{display:block;width:100%;height:190px;margin-top:12px;border-radius:8px;background:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.row>*{flex:1 1 140px}
+.btn{display:flex;align-items:center;justify-content:center;text-align:center}.btn input{position:absolute;opacity:0;width:1px;height:1px}
+.msg{margin-top:10px;font-size:14px;padding:10px 12px;border-radius:8px;border:1px solid var(--warn);color:var(--ink)}.msg[hidden]{display:none}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:8px}.legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+</style>
+<section class="card" aria-label="실시간 측정">
+  <div class="now">
+    <div><div class="big" id="note">–</div><div class="sub" id="noteKo">소리를 내면 여기에 음이 표시됩니다</div></div>
+    <div style="text-align:right"><span class="badge" id="reg">대기 중</span><div class="sub" id="hz" style="margin-top:6px">– Hz</div></div>
+  </div>
+  <div class="meter" title="음정이 가운데에서 얼마나 벗어났는지"><i id="cents"></i></div>
+  <div class="lvl" title="입력 음량"><i id="lvl"></i></div>
+  <canvas id="trace" role="img" aria-label="시간에 따른 음높이 그래프"></canvas>
+  <div class="legend"><span><b style="background:var(--chest)"></b>진성 추정</span><span><b style="background:var(--fals)"></b>가성 추정</span><span><b style="background:var(--crack)"></b>삑사리</span></div>
+  <div class="row">
+    <button id="start">자유 측정 시작</button>
+    <label class="btn" id="fileBtn">녹음 파일 분석<input type="file" id="file" accept="audio/*,video/mp4,.m4a,.mp3,.wav,.ogg,.webm,.aac"></label>
+  </div>
+  <div class="msg" id="msg" hidden></div>
+</section>
+
+<style>
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.tile.wide{grid-column:1/-1}
+.tile .k{font-size:12px;color:var(--mute)}.tile .v{font:600 20px/1.3 var(--mono);font-variant-numeric:tabular-nums}.tile .s{font-size:12px;color:var(--mute)}
+.tile.key{border-color:var(--ok)}.tile.key .v{color:var(--ok);font-size:24px}
+.ex{font-size:13px;padding:8px 12px;border-radius:8px;border:1px dashed var(--warn);color:var(--warn);margin-bottom:10px}.ex[hidden]{display:none}
+.nt{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center;margin-top:14px;font-size:13px}
+.nt .nm{font:600 14px var(--mono);min-width:3.2em}.nt .nm small{display:block;font:400 11px var(--body);color:var(--mute)}
+.bar{height:14px;border-radius:4px;background:var(--bg);display:flex;overflow:hidden}.bar i{display:block;height:100%}.bar .c{background:var(--chest)}.bar .f{background:var(--fals)}
+.st{font-size:12px;font-weight:600;white-space:nowrap}.st.stable{color:var(--ok)}.st.shaky{color:var(--warn)}.st.pass{color:var(--mute)}.st b{color:var(--crack);margin-left:4px}
+.hd{color:var(--mute);font-size:11px}
+ul.log{list-style:none;margin:8px 0 0;padding:0;font-size:13px;display:flex;flex-direction:column;gap:4px}
+ul.log li{display:flex;gap:8px;align-items:baseline}ul.log .t{font:500 12px var(--mono);color:var(--mute);min-width:3.5em}
+</style>
+<section class="card" aria-label="측정 결과">
+  <h2>측정 결과</h2>
+  <div class="ex" id="ex" hidden>아래는 예시 결과입니다. 측정을 시작하면 지워집니다.</div>
+  <div class="tiles">
+    <div class="tile wide key"><div class="k">노래 가능한 음역 (흔들림·삑사리 없이 1초 이상 유지)</div><div class="v" id="tStable">–</div><div class="s" id="tStableS"></div></div>
+    <div class="tile wide"><div class="k">낼 수 있는 전체 음역 (0.4초 이상 유지)</div><div class="v" id="tFull">–</div><div class="s" id="tFullS"></div></div>
+    <div class="tile"><div class="k">진성 추정 범위</div><div class="v" id="tChest">–</div></div>
+    <div class="tile"><div class="k">가성 추정 범위</div><div class="v" id="tFals">–</div></div>
+    <div class="tile wide"><div class="k">삑사리</div><div class="v" id="tCrack">0회</div><div class="s" id="tCrackS"></div></div>
+  </div>
+  <div class="nt" id="notes"></div>
+  <ul class="log" id="log"></ul>
+  <div class="row"><button id="reset">기록 지우기</button></div>
+</section>
+
+<style>
+details{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}details:first-of-type{border-top:0;margin-top:0;padding-top:0}
+summary{font-weight:600;cursor:pointer}details p,details li{font-size:14px}details ol,details ul{margin:8px 0 0;padding-left:20px}
+.calrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.calrow button{flex:1 1 140px}
+</style>
+<section class="card" aria-label="사용법과 한계">
+  <details open>
+    <summary>재는 방법</summary>
+    <ol>
+      <li>처음이면 위의 <b>가이드 측정</b>부터 하세요. 아래는 자유 측정 방법입니다.</li>
+      <li>조용한 곳에서 폰을 입에서 한 뼘쯤 두고 <b>자유 측정 시작</b>을 누릅니다.</li>
+      <li>편한 음에서 "아~"로 한 음씩 내려갑니다. 음마다 2초씩 유지하세요.</li>
+      <li>다시 편한 음에서 한 음씩 올라갑니다. 진성으로 끝까지 간 뒤, 가성으로도 한 번 합니다.</li>
+      <li>목이 아프면 멈추세요. 아픈 음은 음역대가 아닙니다.</li>
+    </ol>
+  </details>
+  <details>
+    <summary>진성·가성 기준 잡기 (정확도 올리기)</summary>
+    <p>기본값은 일반적인 기준으로 추정합니다. 내 목소리로 기준을 잡으면 구분이 훨씬 잘 맞습니다. 버튼을 누르고 3초 동안 해당 발성으로 "아~"를 내세요.</p>
+    <div class="calrow"><button id="calC">진성 기준 잡기</button><button id="calF">가성 기준 잡기</button></div>
+    <p class="mute" id="calMsg" style="margin-top:8px">기준: 기본값 사용 중</p>
+  </details>
+  <details>
+    <summary>이 측정의 한계</summary>
+    <ul>
+      <li><b>진성·가성은 추정입니다.</b> 배음이 얼마나 풍부한지로 판단하는데, 폰 마이크와 모음에 따라 틀릴 수 있습니다. 믹스보이스는 둘 중 하나로 표시됩니다.</li>
+      <li><b>삑사리는 두 가지를 잡습니다.</b> 소리가 이어지는 중 음이 순간적으로 5반음 이상 튀는 경우, 그리고 소리가 잠깐 갈라졌다 돌아오는 경우입니다. 일부러 한 도약이나 자음 발음도 삑사리로 잡힐 수 있으니 "아~"로만 재세요.</li>
+      <li>하루 한 번 측정은 그날 컨디션만 보여줍니다. 며칠에 걸쳐 재면 기록이 쌓여 더 믿을 만해집니다.</li>
+      <li>Claude 앱 안에서는 마이크가 막혀 있습니다. 실시간 측정은 Chrome에서 이 페이지를 열어야 하고, 앱 안에서는 <b>녹음 파일 분석</b>을 쓰면 됩니다.</li>
+    </ul>
+  </details>
+</section>
+
+</main>
+<script src="dsp.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const KEY = 'vocal-range-v1';
+let S = { notes: {}, cracks: [], cal: null, example: false };
+let tracker = VR.makeTracker(S);
+let live = null, calib = null, fileMode = false, dirty = true;
+
+function exampleData() {
+  const n = {};
+  for (let m = 40; m <= 66; m++) { const h = (m < 42 || m > 64) ? 0.7 : 2.4; n[m] = { c: h, f: 0, held: h, pass: 0.2, cl: h * 0.93, wb: h * (m > 62 ? 30 : 16), cr: 0 }; }
+  for (let m = 64; m <= 72; m++) { const h = m > 70 ? 0.6 : 2; const o = n[m] || { c: 0, f: 0, held: 0, pass: 0, cl: 0, wb: 0, cr: 0 }; o.f += h; o.held += h; o.cl += h * 0.88; o.wb += h * 22; n[m] = o; }
+  n[66].cr = 2; n[67] = { c: 0.3, f: 0, held: 0.3, pass: 0.3, cl: 0.25, wb: 12, cr: 1 };
+  return { notes: n, cracks: [{ t: 41.2, n: 66, to: 78, type: 'up' }, { t: 48.9, n: 67, to: 67, type: 'break' }, { t: 55.3, n: 66, to: 77, type: 'up' }], cal: null, example: true };
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function adopt(d) {
+  if (d && d.notes && typeof d.notes === 'object') { S.notes = d.notes; S.cracks = Array.isArray(d.cracks) ? d.cracks : []; S.cal = d.cal || null; S.example = !!d.example; S.guide = d.guide || null; return true; }
+  return false;
+}
+function boot(hot) {
+  let ok = adopt(hot && hot.S);
+  if (!ok) { try { ok = adopt(JSON.parse(localStorage.getItem(KEY))); } catch (e) {} }
+  if (!ok || !Object.keys(S.notes).length) adopt(Object.assign(exampleData(), { cal: S.cal }));
+  calText(); render(); draw(); gUI();
+}
+function clearExample() { if (S.example) { S.notes = {}; S.cracks = []; S.example = false; } }
+function say(t) { for (const id of ['msg', 'gMsg']) { const m = $(id); m.hidden = !t; m.textContent = t || ''; } }
+
+/* ---------- 표시 ---------- */
+const rngText = r => r ? (r[0] === r[1] ? VR.name(r[0]) : VR.name(r[0]) + ' – ' + VR.name(r[1])) : '–';
+const rngKo = r => { if (!r) return ''; const s = r[1] - r[0]; return VR.ko(r[0]) + ' ~ ' + VR.ko(r[1]) + ' · ' + (s >= 12 ? Math.floor(s / 12) + '옥타브 ' : '') + (s % 12) + '반음 폭'; };
+const ST = { stable: '안정', shaky: '불안정', pass: '스침' };
+function render() {
+  dirty = false;
+  const sm = VR.summarize(S);
+  $('ex').hidden = !S.example;
+  $('tStable').textContent = rngText(sm.stable); $('tStableS').textContent = sm.stable ? rngKo(sm.stable) : '아직 1초 이상 안정적으로 유지한 음이 없습니다';
+  $('tFull').textContent = rngText(sm.full); $('tFullS').textContent = rngKo(sm.full);
+  $('tChest').textContent = rngText(sm.chest); $('tFals').textContent = rngText(sm.fals);
+  $('tCrack').textContent = sm.cracks + '회';
+  $('tCrackS').textContent = sm.crackNotes.length ? '자주 나는 음: ' + sm.crackNotes.map(VR.name).join(', ') + ' (이 근처가 진성 한계이거나 전환 구간일 가능성이 큽니다)' : '감지된 삑사리 없음';
+  const box = $('notes'); box.textContent = '';
+  if (sm.rows.length) {
+    const add = (cls, txt) => { const e = document.createElement('div'); e.className = cls; e.textContent = txt; box.appendChild(e); return e; };
+    add('hd', '음'); add('hd', '유지 시간 (막대 끝 = 4초)'); add('hd', '상태');
+    for (const r of sm.rows.slice().reverse()) {
+      const nm = add('nm', VR.name(r.n)); const sm2 = document.createElement('small'); sm2.textContent = VR.ko(r.n); nm.appendChild(sm2);
+      const bar = add('bar', ''); const tot = Math.max(4, r.c + r.f);
+      for (const k of ['c', 'f']) { const i = document.createElement('i'); i.className = k; i.style.width = (r[k] / tot * 100) + '%'; bar.appendChild(i); }
+      const st = add('st ' + r.st, ST[r.st]); if (r.cr) { const b = document.createElement('b'); b.textContent = '삑 ' + r.cr; st.appendChild(b); }
+    }
+  }
+  const log = $('log'); log.textContent = '';
+  for (const c of S.cracks.slice(-8).reverse()) {
+    const li = document.createElement('li'), t = document.createElement('span'), d = document.createElement('span');
+    t.className = 't'; t.textContent = Math.floor(c.t / 60) + ':' + String(Math.floor(c.t % 60)).padStart(2, '0');
+    d.textContent = c.type === 'break' ? VR.name(c.n) + '에서 소리가 갈라짐' : VR.name(c.n) + ' → ' + VR.name(c.to) + (c.type === 'up' ? ' 위로 뒤집힘' : ' 아래로 떨어짐');
+    li.append(t, d); log.appendChild(li);
+  }
+}
+function showNow(P) {
+  if (P && P.m != null) {
+    const n = Math.round(P.m), c = (P.m - n) * 100;
+    $('note').textContent = VR.name(n); $('noteKo').textContent = VR.ko(n) + (P.held ? '' : ' · 지나가는 중');
+    $('hz').textContent = P.hz.toFixed(1) + ' Hz';
+    $('cents').style.left = (50 + Math.max(-50, Math.min(50, c))) + '%';
+    const b = $('reg');
+    if (P.k) { b.className = 'badge k'; b.textContent = '삑사리!'; b._hold = performance.now() + 700; }
+    else if (!(b._hold > performance.now())) { b.className = 'badge ' + P.r; b.textContent = (P.r === 'f' ? '가성' : '진성') + ' 추정' + (P.conf < 0.35 ? ' (애매)' : ''); }
+  } else if (P) {
+    $('note').textContent = '–'; $('hz').textContent = '– Hz';
+    const b = $('reg'); if (!(b._hold > performance.now())) { b.className = 'badge'; b.textContent = live ? '듣는 중' : '대기 중'; }
+  }
+  if (P) $('lvl').style.width = Math.max(0, Math.min(100, (20 * Math.log10(P.rms + 1e-6) + 60) * 1.8)) + '%';
+}
+function draw() {
+  const cv = $('trace'), dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  if (!w) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext('2d'), cs = getComputedStyle(document.documentElement), col = k => cs.getPropertyValue(k).trim();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const H = tracker.hist; let t0 = 0, t1 = 12;
+  if (H.length) { t1 = H[H.length - 1].t; t0 = fileMode ? H[0].t : t1 - 12; if (t1 - t0 < 1) t1 = t0 + 1; }
+  let lo = 1e9, hi = -1e9, i0 = 0;
+  if (!fileMode) { i0 = H.length; while (i0 > 0 && H[i0 - 1].t >= t0) i0--; }
+  for (let i = i0; i < H.length; i++) { const m = H[i].m; if (m != null) { if (m < lo) lo = m; if (m > hi) hi = m; } }
+  if (lo > hi) { lo = 45; hi = 69; }
+  lo = Math.floor(lo - 3); hi = Math.ceil(hi + 3); if (hi - lo < 14) { const a = (14 - (hi - lo)) / 2; lo -= Math.floor(a); hi += Math.ceil(a); }
+  const X = t => 34 + (t - t0) / (t1 - t0) * (w - 40), Y = m => h - 8 - (m - lo) / (hi - lo) * (h - 16);
+  g.font = '11px ' + (cs.getPropertyValue('--mono') || 'monospace'); g.textBaseline = 'middle';
+  const step = hi - lo > 30 ? 12 : hi - lo > 18 ? 4 : 2;
+  for (let m = lo; m <= hi; m++) {
+    const pcn = ((m % 12) + 12) % 12, isC = pcn === 0;
+    if (!isC && (m - lo) % step) continue;
+    g.strokeStyle = col('--line'); g.globalAlpha = isC ? 1 : 0.5; g.beginPath(); g.moveTo(34, Y(m)); g.lineTo(w - 4, Y(m)); g.stroke();
+    g.globalAlpha = 1; g.fillStyle = col('--mute'); g.fillText(VR.name(m), 4, Y(m));
+  }
+  const cc = col('--chest'), cf = col('--fals'), ck = col('--crack');
+  for (let i = i0; i < H.length; i++) {
+    const p = H[i]; if (p.m == null) continue;
+    g.fillStyle = p.r === 'f' ? cf : cc; g.globalAlpha = p.held ? 1 : 0.45;
+    g.fillRect(X(p.t) - 1.5, Y(p.m) - 1.5, 3, 3);
+  }
+  g.globalAlpha = 1; g.strokeStyle = ck; g.lineWidth = 2;
+  for (let i = i0; i < H.length; i++) if (H[i].k) { const x = X(H[i].t); g.beginPath(); g.moveTo(x, 6); g.lineTo(x, h - 6); g.stroke(); }
+  g.lineWidth = 1;
+  if (!H.length) { g.fillStyle = col('--mute'); g.font = '13px ' + cs.getPropertyValue('--body'); g.textAlign = 'center'; g.fillText('측정을 시작하면 음높이가 여기에 그려집니다', w / 2 + 15, h / 2); g.textAlign = 'left'; }
+}
+
+/* ---------- 실시간 ---------- */
+function feed(t, fr) {
+  const P = tracker.push(t, fr); dirty = true;
+  if (calib && P.m != null && P.held) { calib.D += P.D; calib.B += P.B; calib.n++; }
+  return P;
+}
+async function startMic() {
+  say('');
+  let stream;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('none'), { name: 'NotAllowedError' });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) {
+    say(e && e.name === 'NotFoundError' ? '마이크를 찾지 못했습니다. 녹음 파일 분석을 써 주세요.'
+      : '마이크를 쓸 수 없습니다. 방금 허용을 눌렀다면 측정 시작을 한 번 더 누르세요. Claude 앱 안에서는 마이크가 막혀 있으니, Chrome에서 이 페이지를 열거나 폰 녹음 앱으로 녹음한 뒤 녹음 파일 분석을 누르세요.');
+    return false;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+  try { await ctx.resume(); } catch (e) {}
+  const src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
+  an.fftSize = 2048; an.smoothingTimeConstant = 0; src.connect(an);
+  const az = VR.makeAnalyzer(ctx.sampleRate), buf = new Float32Array(2048);
+  clearExample(); if (fileMode) { fileMode = false; }
+  tracker.clear();
+  live = { stream, ctx, raf: 0, t0: performance.now(), last: 0 };
+  const L = live;
+  const tick = now => {
+    if (live !== L) return;
+    L.raf = requestAnimationFrame(tick);
+    if (now - L.last < 14) return; L.last = now;
+    if (now < (L.muteUntil || 0)) { if (G) G.last = now; return; }
+    an.getFloatTimeDomainData(buf);
+    const P = feed((now - L.t0) / 1000 + (L.base || 0), az.analyze(buf));
+    showNow(P); guideFeed(P, now); draw();
+  };
+  L.base = S.cracks.length ? Math.max(...S.cracks.map(c => c.t)) + 1 : 0;
+  L.raf = requestAnimationFrame(tick);
+  $('start').textContent = '측정 정지'; $('reg').textContent = '듣는 중'; gUI();
+  return true;
+}
+function stopMic() {
+  if (!live) return;
+  cancelAnimationFrame(live.raf); live.stream.getTracks().forEach(t => t.stop()); try { live.ctx.close(); } catch (e) {}
+  live = null; G = null; $('start').textContent = '자유 측정 시작'; showNow({ m: null, rms: 0 }); render(); save(); gUI();
+}
+
+/* ---------- 가이드 측정: 편한 음 → 위로 → 아래로 ---------- */
+let G = null, toneOn = true;
+const HOLD = 0.8, WAIT = 6000;
+function tone(midi, dur) {
+  try {
+    const c = live.ctx, o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(), t = c.currentTime;
+    o.type = 'sawtooth'; o.frequency.value = 440 * Math.pow(2, (midi - 69) / 12); f.type = 'lowpass'; f.frequency.value = 1800;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.3, t + 0.03); g.gain.setValueAtTime(0.3, t + dur - 0.08); g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(f); f.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+function gUI() {
+  const run = !!G, src = G || S.guide;
+  $('gIdle').hidden = run; $('gRun').hidden = !run;
+  $('gLo').textContent = src && src.lo != null ? VR.name(src.lo) : '–';
+  $('gMid').textContent = src && src.mid != null ? VR.name(src.mid) : '–';
+  $('gHi').textContent = src && src.hi != null ? VR.name(src.hi) : '–';
+  const g = S.guide;
+  $('gSum').textContent = !run && g ? rngKo([g.lo, g.hi]) + ' · 편한 음에서 위로 ' + (g.hi - g.mid) + '반음, 아래로 ' + (g.mid - g.lo) + '반음' : '';
+  $('gStart').textContent = g ? '가이드 측정 다시 하기' : '가이드 측정 시작';
+  if (!run) return;
+  $('gStep').textContent = G.phase === 'mid' ? '1/3 · 편한 음 찾기' : G.phase === 'up' ? '2/3 · 중간에서 위로' : '3/3 · 중간에서 아래로';
+  $('gTarget').textContent = G.phase === 'mid' ? '아~' : '목표 ' + VR.name(G.target);
+  $('gReplay').hidden = G.phase === 'mid' || !toneOn; $('gLimit').hidden = G.phase === 'mid';
+}
+function gCue(target, retry) {
+  if (!G || !live) return;
+  if (target > 88 || target < 36) { gEnd(); return; }
+  if (!retry) G.tries = 0;
+  G.target = target; G.acc = 0;
+  const now = performance.now(), lead = toneOn ? 950 : 0;
+  if (toneOn) { tone(target, 0.7); live.muteUntil = now + lead; }
+  G.deadline = now + lead + WAIT; gUI();
+}
+function gEnd() {
+  if (!G) return;
+  if (G.phase === 'up') { G.phase = 'down'; gCue(G.mid - 1); return; }
+  if (G.phase === 'down') S.guide = { mid: G.mid, lo: G.lo, hi: G.hi, at: Date.now() };
+  stopMic();
+}
+function guideFeed(P, now) {
+  if (!G) return;
+  const dt = Math.min((now - G.last) / 1000, 0.05); G.last = now;
+  const hint = $('gHint');
+  if (G.phase === 'mid') {
+    if (P.m != null && P.held) { G.buf.push(P.m); G.acc += dt; }
+    hint.textContent = P.m != null ? '지금 ' + VR.name(P.m) + ' · 그대로 유지하세요' : '말하듯 편한 높이로 "아~"를 유지하세요';
+    $('gBar').style.width = Math.min(100, G.acc / 1.5 * 100) + '%';
+    if (G.acc >= 1.5) { const b = G.buf.slice().sort((a, c) => a - c); G.mid = G.lo = G.hi = Math.round(b[b.length >> 1]); G.phase = 'up'; gCue(G.mid + 1); }
+    return;
+  }
+  if (P.m != null) {
+    const d = P.m - G.target;
+    if (Math.abs(d) <= 0.6) { G.acc += dt; hint.textContent = '좋아요, 그대로 유지!'; }
+    else hint.textContent = '지금 ' + VR.name(P.m) + ' · ' + (d < 0 ? '더 높게' : '더 낮게');
+  } else hint.textContent = (toneOn ? '가이드음을 듣고 ' : '') + '"아~"로 ' + VR.name(G.target) + '를 내세요';
+  $('gBar').style.width = Math.min(100, G.acc / HOLD * 100) + '%';
+  if (G.acc >= HOLD) { if (G.phase === 'up') { G.hi = G.target; gCue(G.target + 1); } else { G.lo = G.target; gCue(G.target - 1); } }
+  else if (now > G.deadline) { if (G.tries < 1) { G.tries++; gCue(G.target, true); } else gEnd(); }
+}
+$('gStart').addEventListener('click', async () => {
+  if (!live && !(await startMic())) return;
+  G = { phase: 'mid', acc: 0, buf: [], tries: 0, mid: null, lo: null, hi: null, target: null, deadline: Infinity, last: performance.now() };
+  $('gBar').style.width = '0'; gUI();
+});
+$('gTone').addEventListener('click', () => { toneOn = !toneOn; const b = $('gTone'); b.textContent = toneOn ? '가이드음 켜짐' : '가이드음 꺼짐'; b.setAttribute('aria-pressed', toneOn); });
+$('gLimit').addEventListener('click', gEnd);
+$('gReplay').addEventListener('click', () => { if (G && G.phase !== 'mid') gCue(G.target, true); });
+$('gQuit').addEventListener('click', stopMic);
+$('start').addEventListener('click', () => { live ? stopMic() : startMic(); });
+setInterval(() => { if (live && dirty) { render(); save(); } }, 400);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopMic(); });
+
+/* ---------- 녹음 파일 ---------- */
+$('file').addEventListener('change', async ev => {
+  const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  stopMic(); say('파일을 읽는 중…');
+  let audio;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+    audio = await ctx.decodeAudioData(await f.arrayBuffer()); try { ctx.close(); } catch (e) {}
+  } catch (e) { say('이 파일은 열 수 없습니다. m4a, mp3, wav 형식으로 녹음해 주세요.'); return; }
+  const sr = audio.sampleRate, ch = audio.getChannelData(0), max = Math.min(ch.length, sr * 600);
+  const az = VR.makeAnalyzer(sr), hop = 1024;
+  clearExample(); tracker.clear(); fileMode = true;
+  const base = S.cracks.length ? Math.max(...S.cracks.map(c => c.t)) + 1 : 0;
+  for (let i = 0, n = 0; i + 2048 <= max; i += hop, n++) {
+    feed(base + i / sr, az.analyze(ch.subarray(i, i + 2048)));
+    if (n % 150 === 149) { say('분석 중… ' + Math.round(i / max * 100) + '%'); await new Promise(r => setTimeout(r)); }
+  }
+  say(ch.length > max ? '앞 10분만 분석했습니다.' : (Object.keys(S.notes).length ? '' : '목소리를 찾지 못했습니다. 더 가까이서 크게 녹음해 주세요.'));
+  render(); draw(); save();
+});
+
+/* ---------- 기준 잡기 ---------- */
+function calText() {
+  const c = S.cal || {};
+  $('calMsg').textContent = '기준: 진성 ' + (c.c ? '내 목소리' : '기본값') + ' · 가성 ' + (c.f ? '내 목소리' : '기본값');
+}
+async function calibrate(k) {
+  if (calib) return;
+  if (!live && !(await startMic())) { $('calMsg').textContent = '기준 잡기는 마이크가 필요합니다. Chrome에서 이 페이지를 열어 주세요.'; return; }
+  calib = { D: 0, B: 0, n: 0 };
+  const lab = k === 'c' ? '진성' : '가성';
+  for (let s = 3; s > 0; s--) { $('calMsg').textContent = lab + '으로 "아~" 유지하세요… ' + s; await new Promise(r => setTimeout(r, 1000)); }
+  const c = calib; calib = null;
+  if (c.n < 25) { $('calMsg').textContent = '소리가 충분히 잡히지 않았습니다. 한 음을 3초 동안 유지해 주세요.'; return; }
+  S.cal = Object.assign({}, S.cal); S.cal[k] = [c.D / c.n, c.B / c.n];
+  const o = S.cal.c && S.cal.f;
+  calText();
+  if (o && Math.hypot(S.cal.c[0] - S.cal.f[0], S.cal.c[1] - S.cal.f[1]) < 3) $('calMsg').textContent += ' · 두 기준이 너무 비슷합니다. 구분이 잘 안 될 수 있으니 다시 잡아 보세요.';
+  save();
+}
+$('calC').addEventListener('click', () => calibrate('c'));
+$('calF').addEventListener('click', () => calibrate('f'));
+
+/* ---------- 지우기 (두 번 눌러 확인) ---------- */
+let armed = 0;
+$('reset').addEventListener('click', () => {
+  const b = $('reset');
+  if (Date.now() - armed > 3000) { armed = Date.now(); b.textContent = '한 번 더 누르면 기록이 지워집니다'; setTimeout(() => { if (armed) { b.textContent = '기록 지우기'; armed = 0; } }, 3000); return; }
+  armed = 0; b.textContent = '기록 지우기';
+  S.notes = {}; S.cracks = []; S.example = false; S.guide = null; tracker.clear(); fileMode = false; render(); draw(); save(); gUI();
+});
+addEventListener('resize', draw);
+
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ S }));
+if (hot && hot.ready) hot.ready(d => boot(d || {})); else boot((hot && hot.data) || {});
+</script>
+</body>
+</html>
