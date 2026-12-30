@@ -518,18 +518,23 @@ function stopMic() {
 let G = null, toneOn = true;
 const HOLD = 0.8, WAIT = 6000;
 function tone(midi, dur) {
-  // 폰 스피커는 낮은 음을 못 내므로 한 옥타브 위 소리를 섞고, 낮을수록 그 비중을 키운다
+  // 사람 목소리 "아~"에 가깝게: 성대음(톱니파)에 '아' 모음의 공명 3개를 입히고 약한 비브라토를 준다
   try {
-    const c = live.ctx, t = c.currentTime, g = c.createGain(), f = c.createBiquadFilter(), hz = 440 * Math.pow(2, (midi - 69) / 12);
-    const up = Math.max(0.25, Math.min(0.6, (64 - midi) / 30 + 0.25));
-    f.type = 'lowpass'; f.frequency.value = 6000;
-    for (const [mul, type, lv] of [[1, 'square', 1 - up], [2, 'square', up]]) {
-      const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.value = hz * mul; og.gain.value = lv;
-      o.connect(og); og.connect(f); o.start(t); o.stop(t + dur + 0.02);
+    const c = live.ctx, t = c.currentTime, hz = 440 * Math.pow(2, (midi - 69) / 12);
+    const o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain(), mix = c.createGain(), env = c.createGain(), lim = c.createDynamicsCompressor();
+    o.type = 'sawtooth'; o.frequency.value = hz;
+    lfo.frequency.value = 5.2; lg.gain.setValueAtTime(0, t); lg.gain.setValueAtTime(0, t + 0.5); lg.gain.linearRampToValueAtTime(hz * 0.01, t + 1.1);
+    lfo.connect(lg); lg.connect(o.frequency);
+    for (const [f, q, lv] of [[800, 5, 1], [1200, 7, 0.7], [2600, 9, 0.3]]) {
+      const b = c.createBiquadFilter(), g = c.createGain(); b.type = 'bandpass'; b.frequency.value = Math.max(f, hz * 1.02); b.Q.value = q; g.gain.value = lv;
+      o.connect(b); b.connect(g); g.connect(mix);
     }
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(2.2, t + 0.03); g.gain.setValueAtTime(2.2, t + dur - 0.1); g.gain.linearRampToValueAtTime(0, t + dur);
-    const lim = c.createDynamicsCompressor(); lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.05;
-    f.connect(g); g.connect(lim); lim.connect(c.destination);
+    const body = c.createBiquadFilter(), bg = c.createGain(); body.type = 'lowpass'; body.frequency.value = 600; bg.gain.value = 0.25;
+    o.connect(body); body.connect(bg); bg.connect(mix);
+    env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(6, t + 0.09); env.gain.setValueAtTime(6, t + dur - 0.25); env.gain.linearRampToValueAtTime(0, t + dur);
+    lim.threshold.value = -5; lim.knee.value = 4; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.08;
+    mix.connect(env); env.connect(lim); lim.connect(c.destination);
+    o.start(t); lfo.start(t); o.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
   } catch (e) {}
 }
 function gUI() {
